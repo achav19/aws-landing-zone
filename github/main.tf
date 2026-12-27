@@ -12,8 +12,8 @@ module "aws_landing_zone" {
   visibility  = "public"
   topics      = ["aws", "terraform", "landing-zone", "networking"]
 
-  # Change to true after the first push to main.
-  protect_main = false
+  # Changes to main must go through a pull request.
+  protect_main = true
 
   environments = {
     dev     = { require_approval = false }
