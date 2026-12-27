@@ -5,7 +5,7 @@ little as possible.
 
 | Folder | Purpose | Status |
 |---|---|---|
-| `bootstrap/` | S3 state bucket and budget alerts | Deployed |
+| `bootstrap/` | S3 state bucket, budget alerts, GitHub sign-in roles | Deployed |
 | `github/` | This repo's settings and environments, as code | Deployed |
 | `modules/github-repo/` | Reusable template for new repos | In use |
 | `modules/network/` | VPC, subnets, routing, gateway endpoints | Planned |
