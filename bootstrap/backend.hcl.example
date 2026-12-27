@@ -1,0 +1,5 @@
+# Copy this file to backend.hcl and edit it. Git ignores backend.hcl.
+# Get the values from: terraform output
+
+bucket = "aws-landing-zone-tfstate-<account-id>"
+region = "us-east-1"
