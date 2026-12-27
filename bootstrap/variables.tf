@@ -35,3 +35,20 @@ variable "monthly_budget_usd" {
     error_message = "The budget must be more than 0."
   }
 }
+
+variable "github_subject_prefix" {
+  description = "Identity that GitHub sends for this repo, including its permanent IDs. Get it from: gh api repos/OWNER/REPO/actions/oidc/customization/sub"
+  type        = string
+  default     = "repo:achav19@374328615/aws-landing-zone@1513987003"
+
+  validation {
+    condition     = can(regex("^repo:[^*:/]+@[0-9]+/[^*:/]+@[0-9]+$", var.github_subject_prefix))
+    error_message = "Use the form repo:OWNER@ID/REPO@ID, without wildcards."
+  }
+}
+
+variable "environments" {
+  description = "Environments that get their own deploy role. Names must match the GitHub environments."
+  type        = set(string)
+  default     = ["dev", "staging", "prod"]
+}
