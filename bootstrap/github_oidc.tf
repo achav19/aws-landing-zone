@@ -10,6 +10,17 @@ resource "aws_iam_openid_connect_provider" "github" {
 }
 
 locals {
+  # Every EC2 network resource in this account and region starts with this.
+  ec2_arn = "arn:aws:ec2:${var.aws_region}:${data.aws_caller_identity.current.account_id}"
+
+  create_in_vpc_actions = [
+    "ec2:CreateInternetGateway",
+    "ec2:CreateNetworkAcl",
+    "ec2:CreateRouteTable",
+    "ec2:CreateSecurityGroup",
+    "ec2:CreateSubnet",
+  ]
+
   plan_subjects = [
     "${var.github_subject_prefix}:pull_request",
     "${var.github_subject_prefix}:ref:refs/heads/main",
@@ -131,24 +142,67 @@ data "aws_iam_policy_document" "deploy" {
     resources = ["*"]
   }
 
-  # Only actions for resources with no hourly charge. NAT gateways, transit
+  # The next statements only permit changes to resources tagged for this
+  # environment. Anything else, including untagged resources, is denied by default.
+  #
+  # Only resources with no hourly charge are listed. NAT gateways, transit
   # gateways, VPNs, Elastic IPs and EC2 instances are left out on purpose.
+
+  # New VPCs must be tagged for this environment in the create request.
   statement {
-    sid = "ManageFreeNetworkResources"
+    sid       = "CreateTaggedVpc"
+    actions   = ["ec2:CreateVpc"]
+    resources = ["${local.ec2_arn}:vpc/*"]
+
+    condition {
+      test     = "StringEquals"
+      variable = "aws:RequestTag/Environment"
+      values   = [each.key]
+    }
+  }
+
+  # So must everything created inside a VPC...
+  statement {
+    sid     = "CreateTaggedResources"
+    actions = local.create_in_vpc_actions
+    resources = [
+      "${local.ec2_arn}:internet-gateway/*",
+      "${local.ec2_arn}:network-acl/*",
+      "${local.ec2_arn}:route-table/*",
+      "${local.ec2_arn}:security-group/*",
+      "${local.ec2_arn}:subnet/*",
+    ]
+
+    condition {
+      test     = "StringEquals"
+      variable = "aws:RequestTag/Environment"
+      values   = [each.key]
+    }
+  }
+
+  # ...and the VPC it goes into must already belong to this environment.
+  statement {
+    sid       = "CreateInOwnVpc"
+    actions   = concat(local.create_in_vpc_actions, ["ec2:CreateVpcEndpoint"])
+    resources = ["${local.ec2_arn}:vpc/*"]
+
+    condition {
+      test     = "StringEquals"
+      variable = "aws:ResourceTag/Environment"
+      values   = [each.key]
+    }
+  }
+
+  # Change or delete only what is already tagged for this environment.
+  statement {
+    sid = "ChangeOwnResources"
     actions = [
       "ec2:AssociateRouteTable",
       "ec2:AttachInternetGateway",
       "ec2:AuthorizeSecurityGroupEgress",
       "ec2:AuthorizeSecurityGroupIngress",
-      "ec2:CreateInternetGateway",
-      "ec2:CreateNetworkAcl",
       "ec2:CreateNetworkAclEntry",
       "ec2:CreateRoute",
-      "ec2:CreateRouteTable",
-      "ec2:CreateSecurityGroup",
-      "ec2:CreateSubnet",
-      "ec2:CreateTags",
-      "ec2:CreateVpc",
       "ec2:DeleteInternetGateway",
       "ec2:DeleteNetworkAcl",
       "ec2:DeleteNetworkAclEntry",
@@ -156,7 +210,6 @@ data "aws_iam_policy_document" "deploy" {
       "ec2:DeleteRouteTable",
       "ec2:DeleteSecurityGroup",
       "ec2:DeleteSubnet",
-      "ec2:DeleteTags",
       "ec2:DeleteVpc",
       "ec2:DeleteVpcEndpoints",
       "ec2:DetachInternetGateway",
@@ -174,30 +227,51 @@ data "aws_iam_policy_document" "deploy" {
       "ec2:UpdateSecurityGroupRuleDescriptionsEgress",
       "ec2:UpdateSecurityGroupRuleDescriptionsIngress",
     ]
-    resources = ["*"]
+    resources = ["${local.ec2_arn}:*"]
 
     condition {
       test     = "StringEquals"
-      variable = "aws:RequestedRegion"
-      values   = [var.aws_region]
+      variable = "aws:ResourceTag/Environment"
+      values   = [each.key]
     }
+  }
+
+  # AWS also checks individual rules, which have no tags. This is safe because
+  # the security group itself must pass the statement above too.
+  statement {
+    sid = "SecurityGroupRules"
+    actions = [
+      "ec2:AuthorizeSecurityGroupEgress",
+      "ec2:AuthorizeSecurityGroupIngress",
+      "ec2:ModifySecurityGroupRules",
+    ]
+    resources = ["${local.ec2_arn}:security-group-rule/*"]
   }
 
   # Gateway endpoints attach to a VPC and its route tables. Interface endpoints,
   # which bill hourly, also need subnets, and those aren't allowed here.
   statement {
-    sid     = "CreateGatewayEndpoints"
-    actions = ["ec2:CreateVpcEndpoint"]
-    resources = [
-      "arn:aws:ec2:${var.aws_region}:${data.aws_caller_identity.current.account_id}:vpc/*",
-      "arn:aws:ec2:${var.aws_region}:${data.aws_caller_identity.current.account_id}:route-table/*",
-    ]
+    sid       = "GatewayEndpointRouteTables"
+    actions   = ["ec2:CreateVpcEndpoint"]
+    resources = ["${local.ec2_arn}:route-table/*"]
+
+    condition {
+      test     = "StringEquals"
+      variable = "aws:ResourceTag/Environment"
+      values   = [each.key]
+    }
   }
 
   statement {
     sid       = "GatewayEndpointServices"
     actions   = ["ec2:CreateVpcEndpoint"]
-    resources = ["arn:aws:ec2:${var.aws_region}:${data.aws_caller_identity.current.account_id}:vpc-endpoint/*"]
+    resources = ["${local.ec2_arn}:vpc-endpoint/*"]
+
+    condition {
+      test     = "StringEquals"
+      variable = "aws:RequestTag/Environment"
+      values   = [each.key]
+    }
 
     condition {
       test     = "StringEquals"
@@ -209,9 +283,94 @@ data "aws_iam_policy_document" "deploy" {
     }
   }
 
-  # Blocks changes to anything tagged for a different environment. This is the
-  # main guard between environments, because they share one AWS account.
-  # Resources with no Environment tag are not covered.
+  # --- Tagging. Tags now decide access, so who can set them matters. ---
+
+  # Tag a resource while creating it.
+  statement {
+    sid       = "TagOnCreate"
+    actions   = ["ec2:CreateTags"]
+    resources = ["${local.ec2_arn}:*"]
+
+    condition {
+      test     = "StringEquals"
+      variable = "aws:RequestTag/Environment"
+      values   = [each.key]
+    }
+
+    condition {
+      test     = "StringEquals"
+      variable = "ec2:CreateAction"
+      values   = [for a in concat(local.create_in_vpc_actions, ["ec2:CreateVpc", "ec2:CreateVpcEndpoint"]) : trimprefix(a, "ec2:")]
+    }
+  }
+
+  # Edit tags on its own resources, without moving them to another environment.
+  statement {
+    sid       = "EditOwnTags"
+    actions   = ["ec2:CreateTags"]
+    resources = ["${local.ec2_arn}:*"]
+
+    condition {
+      test     = "StringEquals"
+      variable = "aws:ResourceTag/Environment"
+      values   = [each.key]
+    }
+
+    condition {
+      test     = "StringEqualsIfExists"
+      variable = "aws:RequestTag/Environment"
+      values   = [each.key]
+    }
+  }
+
+  # Remove named tags from its own resources, but never the Environment tag.
+  statement {
+    sid       = "RemoveOwnTags"
+    actions   = ["ec2:DeleteTags"]
+    resources = ["${local.ec2_arn}:*"]
+
+    condition {
+      test     = "StringEquals"
+      variable = "aws:ResourceTag/Environment"
+      values   = [each.key]
+    }
+
+    condition {
+      test     = "Null"
+      variable = "aws:TagKeys"
+      values   = ["false"]
+    }
+
+    condition {
+      test     = "ForAllValues:StringNotEquals"
+      variable = "aws:TagKeys"
+      values   = ["Environment"]
+    }
+  }
+
+  # Exception: AWS creates each VPC's default security group without tags, and
+  # Terraform has to tag it before managing it. This lets the role claim any
+  # untagged security group, but no other kind of untagged resource.
+  statement {
+    sid       = "ClaimDefaultSecurityGroup"
+    actions   = ["ec2:CreateTags"]
+    resources = ["${local.ec2_arn}:security-group/*"]
+
+    condition {
+      test     = "Null"
+      variable = "aws:ResourceTag/Environment"
+      values   = ["true"]
+    }
+
+    condition {
+      test     = "StringEquals"
+      variable = "aws:RequestTag/Environment"
+      values   = [each.key]
+    }
+  }
+
+  # Backstop: a deny always wins, so this still protects other environments if
+  # one of the statements above is ever made too broad.
   statement {
     sid         = "DenyOtherEnvironments"
     effect      = "Deny"
