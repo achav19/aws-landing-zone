@@ -1,4 +1,4 @@
-# Deploys dev after a merge to main: plan first, then apply that same plan.
+# Deploys dev after a merge to main: validate, plan, then apply that same plan.
 name: Deploy
 
 # WHEN it runs: after a merge that changes dev, or when started by hand from the
@@ -29,8 +29,35 @@ defaults:
     working-directory: environments/dev
 
 jobs:
+  validate:
+    name: Validate dev
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Get the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Terraform
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: "1.17.3"
+          terraform_wrapper: false
+
+      - name: Check formatting
+        run: terraform fmt -check -diff
+
+      # -backend=false skips the state bucket, so no AWS sign-in is needed
+      - name: Validate
+        run: |
+          terraform init -backend=false -no-color
+          terraform validate -no-color
+
   plan:
     name: Plan dev
+    needs: validate # only runs if the job above passes
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
