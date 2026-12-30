@@ -55,3 +55,9 @@ jobs:
         run: |
           terraform init -backend=false -no-color
           terraform validate -no-color
+
+      - name: Validate dev
+        working-directory: environments/dev
+        run: |
+          terraform init -backend=false -no-color
+          terraform validate -no-color
