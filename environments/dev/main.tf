@@ -30,6 +30,13 @@ resource "aws_subnet" "adam_lab_subnet1" {
   tags = { Name = "${local.name}-private-az1" }
 }
 
+resource "aws_subnet" "adam_lab_subnet2" {
+  vpc_id               = aws_vpc.adam_lab_vpc.id
+  cidr_block           = "10.20.0.0/24"
+  availability_zone_id = "use1-az2"
+
+  tags = { Name = "${local.name}-private-az2" }
+}
 
 # TODO 3: private route table
 #   type: aws_route_table, name: private
@@ -41,6 +48,13 @@ resource "aws_route_table" "rt_adam_lab_subnet1" {
     Name = "${local.name}-rtb-private-az1"
   }
 }
+resource "aws_route_table" "rt_adam_lab_subnet2" {
+  vpc_id = aws_vpc.adam_lab_vpc.id
+
+  tags = {
+    Name = "${local.name}-rtb-private-az2"
+  }
+}
 
 # TODO 4: connect the subnet to the route table
 #   type: aws_route_table_association, name: private_a
@@ -49,3 +63,7 @@ resource "aws_route_table_association" "adam_lab_rtb_association" {
   route_table_id = aws_route_table.rt_adam_lab_subnet1.id
 }
 
+resource "aws_route_table_association" "adam_lab_rtb_association2" {
+  subnet_id      = aws_subnet.adam_lab_subnet2.id
+  route_table_id = aws_route_table.rt_adam_lab_subnet2.id
+}
