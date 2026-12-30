@@ -16,8 +16,8 @@ module "aws_landing_zone" {
   protect_main = true
 
   environments = {
-    dev     = { require_approval = false }
-    staging = { require_approval = false }
+    dev     = { require_approval = true }
+    staging = { require_approval = true }
     prod    = { require_approval = true }
   }
 
