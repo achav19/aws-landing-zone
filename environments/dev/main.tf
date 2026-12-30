@@ -32,7 +32,7 @@ resource "aws_subnet" "adam_lab_subnet1" {
 
 resource "aws_subnet" "adam_lab_subnet2" {
   vpc_id               = aws_vpc.adam_lab_vpc.id
-  cidr_block           = "10.20.0.0/24"
+  cidr_block           = "10.10.1.0/24"
   availability_zone_id = "use1-az2"
 
   tags = { Name = "${local.name}-private-az2" }
