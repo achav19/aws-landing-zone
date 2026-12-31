@@ -22,20 +22,40 @@ resource "aws_vpc" "adam_lab_vpc" {
 # TODO 2: private subnet in zone a
 #   type: aws_subnet, name: private_a
 #   range 10.10.0.0/20, in us-east-1a, inside the VPC above
-resource "aws_subnet" "adam_lab_subnet1" {
-  vpc_id               = aws_vpc.adam_lab_vpc.id
-  cidr_block           = "10.10.0.0/24"
-  availability_zone_id = "use1-az1"
+#resource "aws_subnet" "adam_lab_subnet1" {
+#  vpc_id               = aws_vpc.adam_lab_vpc.id
+#  cidr_block           = "10.10.0.0/24"
+#  availability_zone_id = "use1-az1"
+#
+#  tags = { Name = "${local.name}-private-az1" }
+#}
+#
+#resource "aws_subnet" "adam_lab_subnet2" {
+#  vpc_id               = aws_vpc.adam_lab_vpc.id
+#  cidr_block           = "10.10.1.0/24"
+#  availability_zone_id = "use1-az2"
+#
+#  tags = { Name = "${local.name}-private-az2" }
+#}
 
-  tags = { Name = "${local.name}-private-az1" }
+resource "aws_subnet" "private" {
+  for_each = var.private_subnets
+
+  vpc_id               = aws_vpc.adam_lab_vpc.id
+  cidr_block           = each.value.cidr
+  availability_zone_id = each.value.az_id
+
+  tags = { Name = "${local.name}-private-${each.key}" }
 }
 
-resource "aws_subnet" "adam_lab_subnet2" {
-  vpc_id               = aws_vpc.adam_lab_vpc.id
-  cidr_block           = "10.10.1.0/24"
-  availability_zone_id = "use1-az2"
+moved {
+  from = aws_subnet.adam_lab_subnet1
+  to   = aws_subnet.private["az1"]
+}
 
-  tags = { Name = "${local.name}-private-az2" }
+moved {
+  from = aws_subnet.adam_lab_subnet2
+  to   = aws_subnet.private["az2"]
 }
 
 # TODO 3: private route table
@@ -59,11 +79,11 @@ resource "aws_route_table" "rt_adam_lab_subnet2" {
 # TODO 4: connect the subnet to the route table
 #   type: aws_route_table_association, name: private_a
 resource "aws_route_table_association" "adam_lab_rtb_association" {
-  subnet_id      = aws_subnet.adam_lab_subnet1.id
+  subnet_id      = aws_subnet.private["az1"].id
   route_table_id = aws_route_table.rt_adam_lab_subnet1.id
 }
 
 resource "aws_route_table_association" "adam_lab_rtb_association2" {
-  subnet_id      = aws_subnet.adam_lab_subnet2.id
+  subnet_id      = aws_subnet.private["az2"].id
   route_table_id = aws_route_table.rt_adam_lab_subnet2.id
 }
